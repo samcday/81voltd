@@ -213,6 +213,7 @@ QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
 		props = mm_bearer_properties_new();
 		mm_bearer_properties_set_apn(props, apn);
 		mm_bearer_properties_set_ip_type(props, ip_family);
+		mm_bearer_properties_set_allow_roaming(props, FALSE);
 		mm_modem_create_bearer(ctx->modem, props, NULL, create_bearer_ready, conn);
 		g_object_unref(props);
 	} else {
