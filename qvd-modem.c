@@ -70,6 +70,36 @@ static void qvd_modem_init(QVDModem *self)
 {
 }
 
+static void on_object_added(QVDConnection *conn,
+			    GDBusObject *object,
+			    gpointer data)
+{
+	MMModem *modem;
+	const MMModemPortInfo *ports;
+	guint n_ports = 0, i;
+	gboolean is_qrtr = FALSE;
+	QVDModem *ctx = QVD_MODEM(data);
+
+	modem = mm_object_get_modem(MM_OBJECT(object));
+	if (modem == NULL)
+		return;
+
+	mm_modem_peek_ports(modem, &ports, &n_ports);
+
+	for (i = 0; i < n_ports; i++) {
+		if (ports[i].type == MM_MODEM_PORT_TYPE_QMI
+		 && !strcmp(ports[i].name, "qrtr0")) {
+			is_qrtr = TRUE;
+			break;
+		}
+	}
+
+	if (is_qrtr) {
+		g_info("ModemManager QRTR modem detected\n");
+		ctx->modem = g_object_ref(modem);
+	}
+}
+
 static void find_modem(gpointer memb, gpointer data)
 {
 	MMModem **out = data;
@@ -136,10 +166,10 @@ static gboolean qvd_modem_initable_init(GInitable *initable,
 	objs = g_dbus_object_manager_get_objects(G_DBUS_OBJECT_MANAGER(ctx->manager));
 	g_list_foreach(objs, find_modem, &ctx->modem);
 	g_list_free_full(objs, g_object_unref);
-	if (ctx->modem == NULL) {
-		g_set_error(out_err, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "No QMI modem found");
-		return FALSE;
-	}
+	if (ctx->modem == NULL)
+		g_warning("ModemManager QRTR modem not detected on startup\n");
+
+	g_signal_connect(ctx->manager, "object-added", G_CALLBACK(on_object_added), ctx);
 
 	ctx->bearers = g_hash_table_new_full(qvd_bearer_config_hash, qvd_bearer_config_equal,
 					     g_free, g_object_unref);
@@ -198,6 +228,9 @@ QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
 	MMBearerProperties *props;
 
 	g_assert(ctx != NULL);
+
+	if (ctx->modem == NULL)
+		return NULL;
 
 	conf = g_malloc(sizeof(struct qvd_bearer_config));
 	conf->ip_type = ip_family;

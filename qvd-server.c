@@ -261,6 +261,11 @@ static ssize_t process_start_connection(QVDServer *server,
 	g_hash_table_add(server->clients, client);
 
 	conn = qvd_modem_get_connection(server->modem, req.conn_params.apn, ip_family);
+	if (conn == NULL) {
+		g_printerr("IMSD Start Connection: modem not present\n");
+		return encode_error(IMSD_START_CONNECTION, txn, 1, outpkt);
+	}
+
 	qvd_connection_connect(conn);
 	register_connection(server, conn, req.connection, req.subscription);
 
