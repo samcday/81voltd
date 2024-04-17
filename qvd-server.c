@@ -239,15 +239,21 @@ static ssize_t process_start_connection(QVDServer *server,
 	ret = qmi_decode_message(&req, &txn, inpkt, QMI_REQUEST,
 				 IMSD_START_CONNECTION,
 				 imsd_start_connection_req_ei);
-	if (ret < 0)
+	if (ret < 0) {
+		g_printerr("IMSD Start Connection: failed to decode request: %s\n",
+			   strerror(-errno));
 		return encode_error(IMSD_START_CONNECTION, txn, 1, outpkt);
+	}
 
-	if (req.conn_params.ip_family == IMSD_AF_IPV4)
+	if (req.conn_params.ip_family == IMSD_AF_IPV4) {
 		ip_family = MM_BEARER_IP_FAMILY_IPV4;
-	else if (req.conn_params.ip_family == IMSD_AF_IPV6)
+	} else if (req.conn_params.ip_family == IMSD_AF_IPV6) {
 		ip_family = MM_BEARER_IP_FAMILY_IPV6;
-	else
+	} else {
+		g_printerr("IMSD Start Connection: unknown IP family: %u\n",
+			   req.conn_params.ip_family);
 		return encode_error(IMSD_START_CONNECTION, txn, 1, outpkt);
+	}
 
 	// Register the client for indications.
 	client = g_malloc(sizeof(gint));
@@ -284,12 +290,18 @@ static ssize_t process_stop_connection(QVDServer *server,
 	ret = qmi_decode_message(&req, &txn, inpkt, QMI_REQUEST,
 				 IMSD_STOP_CONNECTION,
 				 imsd_stop_connection_req_ei);
-	if (ret < 0)
+	if (ret < 0) {
+		g_printerr("IMSD Stop Connection: failed to decode request: %s\n",
+			   strerror(-errno));
 		return encode_error(IMSD_STOP_CONNECTION, txn, 1, outpkt);
+	}
 
 	if (req.connection >= server->conns->len
-	 || server->conns->pdata[req.connection] == NULL)
+	 || server->conns->pdata[req.connection] == NULL) {
+		g_printerr("IMSD Stop Connection: unknown connection ID %u\n",
+			   req.connection);
 		return encode_error(IMSD_STOP_CONNECTION, txn, 9, outpkt);
+	}
 
 	// Register the client for indications.
 	client = g_malloc(sizeof(gint));

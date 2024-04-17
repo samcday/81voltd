@@ -8,4 +8,3 @@ Some known issues remain:
   makes it hard to debug, requiring the modem be set to low-power, then back
   online.
 - ModemManager errors are not communicated to the modem.
-- QMI protocol errors are not communicated to the user.
