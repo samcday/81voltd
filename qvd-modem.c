@@ -14,6 +14,8 @@
 
 enum {
 	ADDR_CHANGED,
+	CONNECT_ERR,
+	DISCONNECT_ERR,
 	N_SIGNALS,
 };
 
@@ -59,6 +61,22 @@ static void qvd_modem_class_init(QVDModemClass *c)
 						   QVD_TYPE_CONNECTION,
 						   G_TYPE_INT,
 						   G_TYPE_STRING);
+	modem_signals[CONNECT_ERR] = g_signal_new("qvd-connection-connect-error",
+						  QVD_TYPE_MODEM,
+						  G_SIGNAL_RUN_LAST,
+						  0, NULL, NULL, NULL,
+						  G_TYPE_NONE,
+						  2,
+						  QVD_TYPE_CONNECTION,
+						  G_TYPE_ERROR);
+	modem_signals[DISCONNECT_ERR] = g_signal_new("qvd-connection-disconnect-error",
+						     QVD_TYPE_MODEM,
+						     G_SIGNAL_RUN_LAST,
+						     0, NULL, NULL, NULL,
+						     G_TYPE_NONE,
+						     2,
+						     QVD_TYPE_CONNECTION,
+						     G_TYPE_ERROR);
 }
 
 static void qvd_modem_initable_iface_init(GInitableIface *iface)
@@ -203,6 +221,20 @@ static void on_address_changed(QVDConnection *conn,
 	g_signal_emit(ctx, modem_signals[ADDR_CHANGED], 0, conn, ip_type, addr);
 }
 
+static void on_connect_error(QVDConnection *conn, const GError *err, gpointer data)
+{
+	QVDModem *ctx = QVD_MODEM(data);
+
+	g_signal_emit(ctx, modem_signals[CONNECT_ERR], 0, conn, err);
+}
+
+static void on_disconnect_error(QVDConnection *conn, const GError *err, gpointer data)
+{
+	QVDModem *ctx = QVD_MODEM(data);
+
+	g_signal_emit(ctx, modem_signals[DISCONNECT_ERR], 0, conn, err);
+}
+
 static void create_bearer_ready(GObject *obj, GAsyncResult *res, gpointer data)
 {
 	QVDConnection *conn = QVD_CONNECTION(data);
@@ -241,6 +273,10 @@ QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
 		conn = qvd_connection_new(ip_family);
 		g_signal_connect(conn, "qvd-address-changed",
 				 G_CALLBACK(on_address_changed), ctx);
+		g_signal_connect(conn, "qvd-connect-error",
+				 G_CALLBACK(on_connect_error), ctx);
+		g_signal_connect(conn, "qvd-disconnect-error",
+				 G_CALLBACK(on_disconnect_error), ctx);
 		g_hash_table_insert(ctx->bearers, conf, conn);
 
 		props = mm_bearer_properties_new();
