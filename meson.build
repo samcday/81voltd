@@ -1,4 +1,4 @@
-project('81voltd', 'c')
+project('81voltd', 'c', version : '1.0.0')
 
 libmm = dependency('mm-glib')
 libqrtr = meson.get_compiler('c').find_library('qrtr')
