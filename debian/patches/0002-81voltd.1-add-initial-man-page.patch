@@ -1,0 +1,53 @@
+From: Alexandre Viard <xela@viard.dev>
+Date: Wed, 19 Feb 2025 21:15:10 +0100
+Subject:  81voltd.1: add initial man page
+
+ meson.build: add man page install
+
+ Forwarded: https://gitlab.postmarketos.org/modem/81voltd/-/merge_requests/1
+---
+ 81voltd.1   | 24 ++++++++++++++++++++++++
+ meson.build |  1 +
+ 2 files changed, 25 insertions(+)
+ create mode 100644 81voltd.1
+
+diff --git a/81voltd.1 b/81voltd.1
+new file mode 100644
+index 0000000..a4bcf39
+--- /dev/null
++++ b/81voltd.1
+@@ -0,0 +1,24 @@
++.\"                                      Hey, EMACS: -*- nroff -*-
++.\" (C) Copyright 2025 Alexandre Viard <xela@viard.dev>,
++.\"
++.TH 81VOLTD 1 "February 18 2025" "81voltd" "Server-side implementation of the QMI IMS Data service"
++.SH NAME
++81voltd \- Server-side implementation of the QMI IMS Data service
++.SH SYNOPSIS
++.B 81voltd
++.SH DESCRIPTION
++.B 81voltd
++is a simple implementation of the IMS Data service on QMI/QRTR. It handles
++the known and important requests to start and stop a connection through the
++ModemManager D-Bus API, treating other requests as no operation.
++The IMS Data service is mandatory to support voice call on 4G/5G mobile 
++network.
++.SH BUGS
++
++Stopping the implementation does not release or disconnect any bearers. This
++makes it hard to debug, requiring the modem be set to low-power, then back
++online.
++.PP
++ModemManager errors are not communicated to the modem.
++.SH COPYRIGHT
++Copyright (C) 2024 Richard Acayan <https://gitlab.postmarketos.org/modem/81voltd>
+diff --git a/meson.build b/meson.build
+index e770be9..14e68da 100644
+--- a/meson.build
++++ b/meson.build
+@@ -26,3 +26,4 @@ executable('81voltd',
+   qmi,
+   dependencies : [libmm, libqrtr],
+   install : true)
++install_man('81voltd.1')
+\ No newline at end of file

@@ -1,0 +1,20 @@
+From: Alexandre Viard <xela@viard.dev>
+Date: Tue, 18 Feb 2025 22:02:12 +0100
+Subject: meson.build: add install target
+
+Forwarded: https://gitlab.postmarketos.org/modem/81voltd/-/merge_requests/1
+---
+ meson.build | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/meson.build b/meson.build
+index 691697e..e770be9 100644
+--- a/meson.build
++++ b/meson.build
+@@ -24,4 +24,5 @@ executable('81voltd',
+   'qvd-modem.c',
+   'qvd-server.c',
+   qmi,
+-  dependencies : [libmm, libqrtr])
++  dependencies : [libmm, libqrtr],
++  install : true)
