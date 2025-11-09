@@ -64,6 +64,7 @@ static void connection_address_changed(QVDModem *modem,
 				       MMBearerIpFamily ip_type,
 				       const gchar *addr,
 				       gpointer data);
+static const char *ip_family_to_string(MMBearerIpFamily ip_family);
 
 G_DEFINE_TYPE_WITH_CODE(QVDServer, qvd_server, G_TYPE_OBJECT,
 			G_IMPLEMENT_INTERFACE(G_TYPE_INITABLE,
@@ -184,6 +185,8 @@ static int encode_error(unsigned int msg_id, unsigned int txn, guint16 code,
 	resp.res.err_status = 1;
 	resp.res.err_code = code;
 
+	g_debug("IMSD encode error response: msg=0x%X txn=%u code=%u", msg_id, txn, code);
+
 	return qmi_encode_message(outpkt, QMI_RESPONSE, msg_id, txn, &resp, imsd_no_op_resp_ei);
 }
 
@@ -245,6 +248,10 @@ static ssize_t process_start_connection(QVDServer *server,
 		return encode_error(IMSD_START_CONNECTION, txn, 1, outpkt);
 	}
 
+	g_debug("IMSD Start Connection request: txn=%u conn=%u sub=%u apn='%.*s' raw_family=%u",
+		txn, req.connection, req.subscription, req.conn_params.apn_len,
+		req.conn_params.apn, req.conn_params.ip_family);
+
 	if (req.conn_params.ip_family == IMSD_AF_IPV4) {
 		ip_family = MM_BEARER_IP_FAMILY_IPV4;
 	} else if (req.conn_params.ip_family == IMSD_AF_IPV6) {
@@ -254,6 +261,10 @@ static ssize_t process_start_connection(QVDServer *server,
 			   req.conn_params.ip_family);
 		return encode_error(IMSD_START_CONNECTION, txn, 1, outpkt);
 	}
+
+	g_info("IMSD Start Connection: APN='%s' family=%s conn=%u sub=%u",
+	       req.conn_params.apn, ip_family_to_string(ip_family),
+	       req.connection, req.subscription);
 
 	// Register the client for indications.
 	client = g_malloc(sizeof(gint));
@@ -276,6 +287,9 @@ static ssize_t process_start_connection(QVDServer *server,
 	resp.connection = local_id;
 	resp.orig_conn_id = req.connection;
 	resp.subscription = req.subscription;
+
+	g_debug("IMSD Start Connection response: txn=%u local_id=%u orig_conn=%u sub=%u",
+		txn, resp.connection, resp.orig_conn_id, resp.subscription);
 
 	return qmi_encode_message(outpkt, QMI_RESPONSE, IMSD_START_CONNECTION, txn,
 				  &resp, imsd_start_connection_resp_ei);
@@ -301,12 +315,17 @@ static ssize_t process_stop_connection(QVDServer *server,
 		return encode_error(IMSD_STOP_CONNECTION, txn, 1, outpkt);
 	}
 
+	g_debug("IMSD Stop Connection request: txn=%u conn=%u echo=0x%X",
+		txn, req.connection, req.unkecho_01);
+
 	if (req.connection >= server->conns->len
 	 || server->conns->pdata[req.connection] == NULL) {
 		g_printerr("IMSD Stop Connection: unknown connection ID %u\n",
 			   req.connection);
 		return encode_error(IMSD_STOP_CONNECTION, txn, 9, outpkt);
 	}
+
+	g_info("IMSD Stop Connection: conn=%u", req.connection);
 
 	// Register the client for indications.
 	client = g_malloc(sizeof(gint));
@@ -321,6 +340,9 @@ static ssize_t process_stop_connection(QVDServer *server,
 	resp.res.err_code = 0;
 	resp.unkfield_FA = 0xFA;
 	resp.unkecho_01 = req.unkecho_01;
+
+	g_debug("IMSD Stop Connection response: txn=%u conn=%u echo=0x%X",
+		txn, req.connection, resp.unkecho_01);
 
 	return qmi_encode_message(outpkt, QMI_RESPONSE, IMSD_STOP_CONNECTION, txn,
 				  &resp, imsd_stop_connection_resp_ei);
@@ -438,10 +460,36 @@ static void connection_address_changed(QVDModem *modem,
 		ind.ip_addr_valid = false;
 	}
 
+	if (addr != NULL) {
+		g_info("IMSD connection %u (%s) assigned %s",
+		       ind.connection, ip_family_to_string(ip_type), ind.ip_addr.addr);
+	} else {
+		g_info("IMSD connection %u lost address (%s)",
+		       ind.connection, ip_family_to_string(ip_type));
+	}
+
 	qmi_encode_message(&server->outpkt,
 			   QMI_INDICATION, IMSD_CONNECTION_CHANGED, server->ind_txn,
 			   &ind, imsd_connection_changed_ind_ei);
 	server->ind_txn++;
 
+	g_debug("IMSD Connection Changed indication: conn=%u orig_conn=%u sub=%u txn=%u valid=%d",
+		ind.connection, ind.orig_conn_id, ind.subscription,
+		server->ind_txn - 1, ind.ip_addr_valid);
+
 	g_hash_table_foreach(server->clients, send_staged_message, server);
+}
+
+static const char *ip_family_to_string(MMBearerIpFamily ip_family)
+{
+	switch (ip_family) {
+	case MM_BEARER_IP_FAMILY_IPV4:
+		return "IPv4";
+	case MM_BEARER_IP_FAMILY_IPV6:
+		return "IPv6";
+	case MM_BEARER_IP_FAMILY_ANY:
+		return "Any";
+	default:
+		return "Unknown";
+	}
 }

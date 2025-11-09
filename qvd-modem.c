@@ -33,6 +33,8 @@ struct qvd_bearer_config {
 	gchar apn[256];
 };
 
+static const char *mm_ip_family_to_string(MMBearerIpFamily ip_type);
+
 static void qvd_modem_initable_iface_init(GInitableIface *iface);
 
 G_DEFINE_TYPE_WITH_CODE(QVDModem, qvd_modem, G_TYPE_OBJECT,
@@ -249,6 +251,7 @@ static void create_bearer_ready(GObject *obj, GAsyncResult *res, gpointer data)
 	}
 
 	qvd_connection_set_bearer(conn, bearer);
+	g_debug("Modem bearer ready for connection %p", conn);
 }
 
 QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
@@ -258,6 +261,7 @@ QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
 	struct qvd_bearer_config *conf;
 	QVDConnection *conn;
 	MMBearerProperties *props;
+	const char *ip_str;
 
 	g_assert(ctx != NULL);
 
@@ -268,8 +272,10 @@ QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
 	conf->ip_type = ip_family;
 	strncpy(conf->apn, apn, 255);
 	conf->apn[255] = '\0';
+	ip_str = mm_ip_family_to_string(ip_family);
 
 	if (!g_hash_table_contains(ctx->bearers, conf)) {
+		g_info("Creating IMS bearer: APN='%s' family=%s", conf->apn, ip_str);
 		conn = qvd_connection_new(ip_family);
 		g_signal_connect(conn, "qvd-address-changed",
 				 G_CALLBACK(on_address_changed), ctx);
@@ -284,11 +290,27 @@ QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
 		mm_bearer_properties_set_ip_type(props, ip_family);
 		mm_bearer_properties_set_allow_roaming(props, FALSE);
 		mm_modem_create_bearer(ctx->modem, props, NULL, create_bearer_ready, conn);
+		g_debug("Requested bearer creation for APN='%s' family=%s", conf->apn, ip_str);
 		g_object_unref(props);
 	} else {
+		g_info("Reusing IMS bearer: APN='%s' family=%s", conf->apn, ip_str);
 		conn = g_hash_table_lookup(ctx->bearers, conf);
 		g_free(conf);
 	}
 
 	return g_object_ref(conn);
+}
+
+static const char *mm_ip_family_to_string(MMBearerIpFamily ip_type)
+{
+	switch (ip_type) {
+	case MM_BEARER_IP_FAMILY_IPV4:
+		return "IPv4";
+	case MM_BEARER_IP_FAMILY_IPV6:
+		return "IPv6";
+	case MM_BEARER_IP_FAMILY_ANY:
+		return "Any";
+	default:
+		return "Unknown";
+	}
 }
