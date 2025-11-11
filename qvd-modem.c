@@ -25,6 +25,7 @@ struct _QVDModem {
 	GDBusConnection *dbus;
 	MMManager *manager;
 	MMModem *modem;
+	MMModem3gppProfileManager *profile_manager;
 	GHashTable *bearers;
 };
 
@@ -32,6 +33,129 @@ struct qvd_bearer_config {
 	MMBearerIpFamily ip_type;
 	gchar apn[256];
 };
+
+struct qvd_bearer_request {
+	MMModem *modem;
+	MMModem3gppProfileManager *profile_mgr;
+	QVDConnection *conn;
+	gchar apn[256];
+	MMBearerIpFamily ip_type;
+	gboolean tried_profile;
+};
+
+static void create_bearer_ready(GObject *obj, GAsyncResult *res, gpointer data);
+
+static void qvd_bearer_request_free(struct qvd_bearer_request *req)
+{
+	if (req == NULL)
+		return;
+
+	g_clear_object(&req->conn);
+	g_clear_object(&req->modem);
+	g_clear_object(&req->profile_mgr);
+	g_free(req);
+}
+
+static MM3gppProfile *find_profile_by_name(MMModem3gppProfileManager *mgr,
+					       const gchar *profile_name)
+{
+	GError *err = NULL;
+	GList *profiles = NULL;
+	GList *iter;
+	MM3gppProfile *match = NULL;
+
+	g_assert(mgr != NULL);
+	g_assert(profile_name != NULL);
+
+	if (!mm_modem_3gpp_profile_manager_list_sync(mgr, NULL, &profiles, &err)) {
+		g_warning("Failed to enumerate 3GPP profiles: %s", err->message);
+		g_clear_error(&err);
+		return NULL;
+	}
+
+	for (iter = profiles; iter != NULL; iter = iter->next) {
+		MM3gppProfile *profile = iter->data;
+		const gchar *name;
+
+		name = mm_3gpp_profile_get_profile_name(profile);
+		if (name != NULL && !g_ascii_strcasecmp(name, profile_name)) {
+			match = g_object_ref(profile);
+			break;
+		}
+	}
+
+	g_list_free_full(profiles, g_object_unref);
+
+	if (match == NULL)
+		g_warning("No 3GPP profile named '%s' found on the modem", profile_name);
+
+	return match;
+}
+
+static gboolean dispatch_bearer_request(struct qvd_bearer_request *req,
+					 	gboolean use_profile)
+{
+	MMBearerProperties *props;
+
+	g_assert(req != NULL);
+
+	props = mm_bearer_properties_new();
+	mm_bearer_properties_set_apn_type(props, MM_BEARER_APN_TYPE_IMS);
+	mm_bearer_properties_set_allow_roaming(props, FALSE);
+
+	if (use_profile) {
+		g_autoptr(MM3gppProfile) profile = NULL;
+		gint profile_id;
+
+		if (req->profile_mgr == NULL) {
+			g_warning("IMS bearer fallback requested but profile manager is unavailable");
+			g_object_unref(props);
+			return FALSE;
+		}
+
+		profile = find_profile_by_name(req->profile_mgr, "ims");
+		if (profile == NULL) {
+			g_object_unref(props);
+			return FALSE;
+		}
+
+		profile_id = mm_3gpp_profile_get_profile_id(profile);
+		req->tried_profile = TRUE;
+		mm_bearer_properties_set_profile_id(props, profile_id);
+		g_info("Retrying IMS bearer using 3GPP profile 'ims' (id=%d)", profile_id);
+	} else {
+		mm_bearer_properties_set_apn(props, req->apn);
+		mm_bearer_properties_set_ip_type(props, req->ip_type);
+	}
+
+	mm_modem_create_bearer(req->modem, props, NULL, create_bearer_ready, req);
+	g_object_unref(props);
+
+	return TRUE;
+}
+
+static void request_bearer(QVDModem *ctx,
+			  QVDConnection *conn,
+			  const gchar *apn,
+			  MMBearerIpFamily ip_family)
+{
+	struct qvd_bearer_request *req;
+
+	g_assert(ctx->modem != NULL);
+
+	req = g_new0(struct qvd_bearer_request, 1);
+	req->modem = g_object_ref(ctx->modem);
+	req->conn = g_object_ref(conn);
+	if (ctx->profile_manager != NULL)
+		req->profile_mgr = g_object_ref(ctx->profile_manager);
+	g_strlcpy(req->apn, apn, sizeof(req->apn));
+	req->ip_type = ip_family;
+
+	if (!dispatch_bearer_request(req, FALSE)) {
+		g_printerr("Failed to start IMS bearer request for APN '%s'\n", apn);
+		qvd_bearer_request_free(req);
+	}
+}
 
 static const char *mm_ip_family_to_string(MMBearerIpFamily ip_type);
 
@@ -115,18 +239,27 @@ static void on_object_added(QVDConnection *conn,
 	}
 
 	if (is_qrtr) {
-		g_info("ModemManager QRTR modem detected\n");
+		g_info("ModemManager QRTR modem detected");
+		g_clear_object(&ctx->modem);
 		ctx->modem = g_object_ref(modem);
+
+		g_clear_object(&ctx->profile_manager);
+		ctx->profile_manager = mm_object_get_modem_3gpp_profile_manager(MM_OBJECT(object));
 	}
+
+	g_object_unref(modem);
 }
 
 static void find_modem(gpointer memb, gpointer data)
 {
-	MMModem **out = data;
+	QVDModem *ctx = QVD_MODEM(data);
 	MMModem *modem;
 	const MMModemPortInfo *ports;
 	guint n_ports = 0, i;
 	gboolean is_qrtr = FALSE;
+
+	if (ctx->modem != NULL)
+		return;
 
 	modem = mm_object_get_modem(memb);
 	if (modem == NULL)
@@ -142,8 +275,16 @@ static void find_modem(gpointer memb, gpointer data)
 		}
 	}
 
-	if (is_qrtr)
-		*out = g_object_ref(modem);
+	if (is_qrtr) {
+		g_info("ModemManager QRTR modem detected");
+		g_clear_object(&ctx->modem);
+		ctx->modem = g_object_ref(modem);
+
+		g_clear_object(&ctx->profile_manager);
+		ctx->profile_manager = mm_object_get_modem_3gpp_profile_manager(MM_OBJECT(memb));
+	}
+
+	g_object_unref(modem);
 }
 
 static guint qvd_bearer_config_hash(gconstpointer key)
@@ -184,7 +325,7 @@ static gboolean qvd_modem_initable_init(GInitable *initable,
 	}
 
 	objs = g_dbus_object_manager_get_objects(G_DBUS_OBJECT_MANAGER(ctx->manager));
-	g_list_foreach(objs, find_modem, &ctx->modem);
+	g_list_foreach(objs, find_modem, ctx);
 	g_list_free_full(objs, g_object_unref);
 	if (ctx->modem == NULL)
 		g_warning("ModemManager QRTR modem not detected on startup\n");
@@ -204,6 +345,8 @@ static void qvd_modem_dispose(GObject *obj)
 	if (ctx->bearers != NULL)
 		g_hash_table_destroy(g_steal_pointer(&ctx->bearers));
 
+	g_clear_object(&ctx->profile_manager);
+	g_clear_object(&ctx->modem);
 	g_clear_object(&ctx->manager);
 	g_clear_object(&ctx->dbus);
 }
@@ -239,28 +382,39 @@ static void on_disconnect_error(QVDConnection *conn, const GError *err, gpointer
 
 static void create_bearer_ready(GObject *obj, GAsyncResult *res, gpointer data)
 {
-	QVDConnection *conn = QVD_CONNECTION(data);
+	struct qvd_bearer_request *req = data;
+	QVDConnection *conn = req->conn;
 	GError *err = NULL;
 	MMBearer *bearer;
 
 	bearer = mm_modem_create_bearer_finish(MM_MODEM(obj), res, &err);
 	if (err != NULL) {
+		if (!req->tried_profile) {
+			g_warning("Failed to create IMS bearer for APN '%s': %s", req->apn, err->message);
+			if (dispatch_bearer_request(req, TRUE)) {
+				g_clear_error(&err);
+				return;
+			}
+		}
+
 		g_printerr("Failed to create bearer: %s\n", err->message);
 		g_clear_error(&err);
+		qvd_bearer_request_free(req);
 		return;
 	}
 
 	qvd_connection_set_bearer(conn, bearer);
 	g_debug("Modem bearer ready for connection %p", conn);
+	g_object_unref(bearer);
+	qvd_bearer_request_free(req);
 }
 
 QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
-					const gchar *apn,
-					MMBearerIpFamily ip_family)
+				const gchar *apn,
+				MMBearerIpFamily ip_family)
 {
 	struct qvd_bearer_config *conf;
 	QVDConnection *conn;
-	MMBearerProperties *props;
 	const char *ip_str;
 
 	g_assert(ctx != NULL);
@@ -285,13 +439,8 @@ QVDConnection *qvd_modem_get_connection(QVDModem *ctx,
 				 G_CALLBACK(on_disconnect_error), ctx);
 		g_hash_table_insert(ctx->bearers, conf, conn);
 
-		props = mm_bearer_properties_new();
-		mm_bearer_properties_set_apn(props, apn);
-		mm_bearer_properties_set_ip_type(props, ip_family);
-		mm_bearer_properties_set_allow_roaming(props, FALSE);
-		mm_modem_create_bearer(ctx->modem, props, NULL, create_bearer_ready, conn);
+		request_bearer(ctx, conn, conf->apn, ip_family);
 		g_debug("Requested bearer creation for APN='%s' family=%s", conf->apn, ip_str);
-		g_object_unref(props);
 	} else {
 		g_info("Reusing IMS bearer: APN='%s' family=%s", conf->apn, ip_str);
 		conn = g_hash_table_lookup(ctx->bearers, conf);

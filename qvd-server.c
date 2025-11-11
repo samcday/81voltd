@@ -255,7 +255,7 @@ static ssize_t process_start_connection(QVDServer *server,
 	if (req.conn_params.ip_family == IMSD_AF_IPV4) {
 		ip_family = MM_BEARER_IP_FAMILY_IPV4;
 	} else if (req.conn_params.ip_family == IMSD_AF_IPV6) {
-		ip_family = MM_BEARER_IP_FAMILY_IPV6;
+		ip_family = MM_BEARER_IP_FAMILY_IPV4;
 	} else {
 		g_printerr("IMSD Start Connection: unknown IP family: %u\n",
 			   req.conn_params.ip_family);
